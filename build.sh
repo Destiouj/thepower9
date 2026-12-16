@@ -14,15 +14,14 @@ case "$target" in
         . "$here/toolchain/find.sh"
         VER=${PWR9_VERSION:-0.1.0}
         cmake -S "$here" -B "$here/build/ppc" -G Ninja \
-            -DCMAKE_TOOLCHAIN_FILE="$RETRO68/powerpc-apple-macos/cmake/retro68.toolchain.cmake" \
+            -DCMAKE_TOOLCHAIN_FILE="$RETRO68/powerpc-apple-macos/cmake/retroppc.toolchain.cmake" \
             -DCMAKE_BUILD_TYPE=RelWithDebInfo \
             -DPWR9_VERSION="$VER"
         cmake --build "$here/build/ppc"
         mkdir -p "$here/build/ppc/dist"
         cp "$here/build/ppc/ThePower9.bin" "$here/build/ppc/dist/ThePower9-${VER}.app.bin"
-        if [ -f "$here/build/ppc/ThePower9.hqx" ]; then
-            cp "$here/build/ppc/ThePower9.hqx" "$here/build/ppc/dist/ThePower9-${VER}.hqx"
-        fi
+        python3 "$here/tools/binhex.py" "$here/build/ppc/dist/ThePower9-${VER}.app.bin" "$here/build/ppc/dist/ThePower9-${VER}.hqx"
+        python3 "$here/tools/binhex.py" --compare "$here/build/ppc/dist/ThePower9-${VER}.hqx" "$here/build/ppc/dist/ThePower9-${VER}.app.bin"
         ls -lh "$here/build/ppc/dist/"
         ;;
     *)
