@@ -18,6 +18,41 @@ static SDL_VideoInfo g_vinfo = { 800, 600 };
 
 #ifdef MACOS9
 #include <Multiverse.h>
+#include <sys/stat.h>
+#include <time.h>
+
+int mkdir(const char *path, mode_t mode)
+{
+    (void)mode;
+    if (!path || !path[0])
+        return -1;
+    Str255 ps;
+    size_t n = strlen(path);
+    if (n > 255)
+        n = 255;
+    ps[0] = (unsigned char)n;
+    memcpy(ps + 1, path, n);
+    long dir_id = 0;
+    OSErr err = DirCreate(0, 0, ps, &dir_id);
+    return (err == noErr || err == dupFNErr) ? 0 : -1;
+}
+
+int chdir(const char *path)
+{
+    (void)path;
+    return 0;
+}
+
+int clock_gettime(clockid_t clk_id, struct timespec *tp)
+{
+    (void)clk_id;
+    if (!tp)
+        return -1;
+    unsigned long ticks = TickCount();
+    tp->tv_sec = (time_t)(ticks / 60UL);
+    tp->tv_nsec = (long)((ticks % 60UL) * 16666667UL);
+    return 0;
+}
 
 enum {
     kMenuApple = 128,
