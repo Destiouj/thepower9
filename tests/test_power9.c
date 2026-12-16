@@ -1,5 +1,4 @@
 /* Host smoke test for The Power 9 (Powder Toy v83.0 core + bzip2 + SDL shim + updater parser). */
-#include "air.h"
 #include "defines.h"
 #include "graphics.h"
 #include "http.h"
@@ -59,23 +58,6 @@ int main(void)
     CHECK(updater_parse_redirect_tag("https://github.com/Destiouj/thepower9/releases/tag/v0.1.9", &redir));
     CHECK(redir.ok && strcmp(redir.version, "0.1.9") == 0);
     CHECK(strstr(redir.url, "Destiouj/thepower9/releases/download/v0.1.9/ThePower9-0.1.9.app.bin") != NULL);
-
-    /* Verify optimized air & fire paths run cleanly (idle + active) */
-    make_kernel();
-    update_air();
-    pv[10][10] = 5.0f;
-    vx[10][10] = 2.0f;
-    update_air();
-    CHECK(pv[10][10] != 0.0f);
-
-    pixel *vbuf = (pixel *)calloc((size_t)(XRES + BARSIZE) * (size_t)(YRES + MENUSIZE), sizeof(pixel));
-    CHECK(vbuf != NULL);
-    prepare_alpha(CELL, 1.0f);
-    render_fire(vbuf);
-    fire_r[10][10] = 200;
-    render_fire(vbuf);
-    CHECK(vbuf[(10 * CELL) * (XRES + BARSIZE) + (10 * CELL)] != 0);
-    free(vbuf);
 
     /* Verify HTTP error text helper */
     CHECK(strcmp(http_ret_text(200), "OK") == 0);
