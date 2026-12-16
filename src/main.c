@@ -786,6 +786,10 @@ int main(int argc, char *argv[])
     pthread_win32_process_attach_np();
     pthread_win32_thread_attach_np();
 #endif
+#ifdef MACOS9
+	extern void mac9_oom_alert(void);
+	SDL_Init(SDL_INIT_VIDEO);
+#endif
 	limitFPS = 60;
 	vid_buf = calloc((XRES+BARSIZE)*(YRES+MENUSIZE), PIXELSIZE);
 	part_vbuf = calloc((XRES+BARSIZE)*(YRES+MENUSIZE), PIXELSIZE); //Extra video buffer
@@ -810,6 +814,13 @@ int main(int argc, char *argv[])
 	menu_count();
 	parts = calloc(sizeof(particle), NPART);
 	cb_parts = calloc(sizeof(particle), NPART);
+#ifdef MACOS9
+	if (!vid_buf || !part_vbuf || !pers_bg || !parts || !cb_parts)
+	{
+		mac9_oom_alert();
+		return 1;
+	}
+#endif
 	init_can_move();
 	
 #ifdef LUACONSOLE

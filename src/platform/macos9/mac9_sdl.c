@@ -265,6 +265,14 @@ void SDL_Quit(void)
     free_video();
 }
 
+void mac9_oom_alert(void)
+{
+    if (!g_inited)
+        SDL_Init(SDL_INIT_VIDEO);
+    InitCursor();
+    Alert(139, NULL);
+}
+
 const char *SDL_GetError(void) { return "Mac OS 9 QuickDraw error"; }
 const SDL_VideoInfo *SDL_GetVideoInfo(void) { return &g_vinfo; }
 
