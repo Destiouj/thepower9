@@ -5,6 +5,7 @@
 #include "SDL.h"
 
 #define SDL_MIX_MAXVOLUME 128
+#define AUDIO_S16         0x8010u
 
 typedef struct SDL_AudioSpec {
     int freq;
