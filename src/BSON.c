@@ -368,12 +368,12 @@ bson_type bson_iterator_next( bson_iterator *i ) {
     }
 
     default: {
-        char msg[] = "unknown type: 000000000000";
-        bson_numstr( msg+14, ( unsigned )( i->cur[0] ) );
-        bson_fatal_msg( 0, msg );
-        return 0;
+        return BSON_EOO;
     }
     }
+
+    if ( ds < 0 )
+        return BSON_EOO;
 
     i->cur += 1 + strlen( i->cur + 1 ) + 1 + ds;
 

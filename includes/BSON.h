@@ -1166,17 +1166,17 @@ bson_bool_t bson_check_string( bson *b, const char *string,
 /* all platform-specific ifdefs should go here */
 
 /* big endian is only used for OID generation. little is used everywhere else */
-//#ifdef BIG_ENDIAN
-//#define bson_little_endian64(out, in) ( bson_swap_endian64(out, in) )
-//#define bson_little_endian32(out, in) ( bson_swap_endian32(out, in) )
-//#define bson_big_endian64(out, in) ( memcpy(out, in, 8) )
-//#define bson_big_endian32(out, in) ( memcpy(out, in, 4) )
-//#else
+#if defined(MACOS9) || (defined(__BYTE_ORDER__) && defined(__ORDER_BIG_ENDIAN__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__)
+#define bson_little_endian64(out, in) ( bson_swap_endian64(out, in) )
+#define bson_little_endian32(out, in) ( bson_swap_endian32(out, in) )
+#define bson_big_endian64(out, in) ( memcpy(out, in, 8) )
+#define bson_big_endian32(out, in) ( memcpy(out, in, 4) )
+#else
 #define bson_little_endian64(out, in) ( memcpy(out, in, 8) )
 #define bson_little_endian32(out, in) ( memcpy(out, in, 4) )
 #define bson_big_endian64(out, in) ( bson_swap_endian64(out, in) )
 #define bson_big_endian32(out, in) ( bson_swap_endian32(out, in) )
-//#endif
+#endif
 
 static TPT_INLINE void bson_swap_endian64( void *outp, const void *inp ) {
     const char *in = ( const char * )inp;
