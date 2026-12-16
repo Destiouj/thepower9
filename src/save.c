@@ -99,6 +99,39 @@ int change_wall(int wt)
 	return wt;
 }
 
+static unsigned char map_ops_wall(unsigned char wt, int saved_version)
+{
+	if (!wt)
+		return 0;
+	if (wt >= UI_ACTUALSTART && wt < UI_ACTUALSTART + UI_WALLCOUNT)
+		return wt;
+	if (saved_version > SAVE_VERSION || wt < UI_ACTUALSTART)
+	{
+		switch (wt)
+		{
+		case 1: return WL_WALLELEC;
+		case 2: return WL_EWALL;
+		case 3: return WL_DETECT;
+		case 4: return WL_STREAM;
+		case 5: return WL_FAN;
+		case 6: return WL_ALLOWLIQUID;
+		case 7: return WL_DESTROYALL;
+		case 8: return WL_WALL;
+		case 9: return WL_ALLOWAIR;
+		case 10: return WL_ALLOWSOLID;
+		case 11: return WL_ALLOWALLELEC;
+		case 12: return WL_EHOLE;
+		case 13: return WL_ALLOWGAS;
+		case 14: return WL_GRAV;
+		case 15: return WL_ALLOWENERGY;
+		case 16: return WL_WALL; /* modern WL_BLOCKAIR */
+		case 18: return WL_WALL; /* modern WL_STASIS */
+		default: return 0;
+		}
+	}
+	return 0;
+}
+
 pixel *prerender_save_OPS(void *save, int size, int *width, int *height)
 {
 	unsigned char * inputData = save, *bsonData = NULL, *partsData = NULL, *partsPosData = NULL, *wallData = NULL;
@@ -126,10 +159,11 @@ pixel *prerender_save_OPS(void *save, int size, int *width, int *height)
 	*width = fullW;
 	*height = fullH;
 	
-	//From newer version
-	if(inputData[4] > SAVE_VERSION)
+	//Allow modern OPS1 saves (v84-v100+) with automatic compatibility mapping
+	int saved_version = inputData[4];
+	if(saved_version > 200)
 	{
-		fprintf(stderr, "Save from newer version\n");
+		fprintf(stderr, "Save from unsupported version %d\n", saved_version);
 		goto fail;
 	}
 		
@@ -224,7 +258,9 @@ pixel *prerender_save_OPS(void *save, int size, int *width, int *height)
 			{
 				if(wallData[y*blockW+x])
 				{
-					wt = wallData[y*blockW+x];
+					wt = map_ops_wall(wallData[y*blockW+x], saved_version);
+					if (wt < UI_ACTUALSTART || wt >= UI_ACTUALSTART + UI_WALLCOUNT)
+						continue;
 					pc = wtypes[wt-UI_ACTUALSTART].colour;
 					gc = wtypes[wt-UI_ACTUALSTART].eglow;
 					if (wtypes[wt-UI_ACTUALSTART].drawstyle==1)
@@ -316,6 +352,7 @@ pixel *prerender_save_OPS(void *save, int size, int *width, int *height)
 						goto fail;
 					x = saved_x + fullX;
 					y = saved_y + fullY;
+					unsigned ptype = partsData[i];
 					fieldDescriptor = partsData[i+1];
 					fieldDescriptor |= partsData[i+2] << 8;
 					if(x >= XRES || x < 0 || y >= YRES || y < 0)
@@ -323,17 +360,25 @@ pixel *prerender_save_OPS(void *save, int size, int *width, int *height)
 						fprintf(stderr, "Out of range [%d]: %d %d, [%d, %d], [%d, %d]\n", i, x, y, (unsigned)partsData[i+1], (unsigned)partsData[i+2], (unsigned)partsData[i+3], (unsigned)partsData[i+4]);
 						goto fail;
 					}
-					if(partsData[i] >= PT_NUM)
-						partsData[i] = PT_DMND;	//Replace all invalid elements with diamond
+					i+=3; //Skip Type and Descriptor
+
+					//Modern OPS1: 2nd byte of element type
+					if(fieldDescriptor & 0x4000)
+					{
+						if(i >= partsDataLen) goto fail;
+						ptype |= ((unsigned)partsData[i++]) << 8;
+					}
+					if(ptype >= PT_NUM || !ptypes[ptype].enabled)
+						ptype = PT_DMND;	//Replace all unknown modern elements with diamond
 					
 					//Draw type
-					if (partsData[i]==PT_STKM || partsData[i]==PT_STKM2 || partsData[i]==PT_FIGH)
+					if (ptype==PT_STKM || ptype==PT_STKM2 || ptype==PT_FIGH)
 					{
 						pixel lc, hc=PIXRGB(255, 224, 178);
-						if (partsData[i]==PT_STKM || partsData[i]==PT_FIGH) lc = PIXRGB(255, 255, 255);
+						if (ptype==PT_STKM || ptype==PT_FIGH) lc = PIXRGB(255, 255, 255);
 						else lc = PIXRGB(100, 100, 255);
 						//only need to check upper bound of y coord - lower bounds and x<w are checked in draw_line
-						if (partsData[i]==PT_STKM || partsData[i]==PT_STKM2)
+						if (ptype==PT_STKM || ptype==PT_STKM2)
 						{
 							draw_line(vidBuf, x-2, y-2, x+2, y-2, PIXR(hc), PIXG(hc), PIXB(hc), *width);
 							if (y+2<*height)
@@ -362,17 +407,25 @@ pixel *prerender_save_OPS(void *save, int size, int *width, int *height)
 						}
 					}
 					else
-						vidBuf[(fullY+y)*fullW+(fullX+x)] = ptypes[partsData[i]].pcolors;
-					i+=3; //Skip Type and Descriptor
+						vidBuf[(fullY+y)*fullW+(fullX+x)] = ptypes[ptype].pcolors;
 
 					//Skip temp
 					if(fieldDescriptor & 0x01)
 					{
+						if(i+1 >= partsDataLen) goto fail;
 						i+=2;
 					}
 					else
 					{
+						if(i >= partsDataLen) goto fail;
 						i++;
+					}
+
+					//Modern OPS1: 3rd byte of fieldDescriptor
+					if(fieldDescriptor & 0x8000)
+					{
+						if(i >= partsDataLen) goto fail;
+						fieldDescriptor |= ((unsigned)partsData[i++]) << 16;
 					}
 					
 					//Skip life
@@ -443,6 +496,14 @@ pixel *prerender_save_OPS(void *save, int size, int *width, int *height)
 						{
 							if(i++ >= partsDataLen) goto fail;
 						}
+					}
+
+					//Modern OPS1: skip tmp3 and tmp4 (4 bytes, or 8 bytes with 0x10000)
+					if(fieldDescriptor & 0x2000)
+					{
+						int skip = (fieldDescriptor & 0x10000) ? 8 : 4;
+						if(i + skip > partsDataLen) goto fail;
+						i += skip;
 					}
 				}
 			}
@@ -928,10 +989,10 @@ int parse_save_OPS(void *save, int size, int replace, int x0, int y0, unsigned c
 	fullW = blockW*CELL;
 	fullH = blockH*CELL;
 	
-	//From newer version
-	if(saved_version > SAVE_VERSION)
+	//Allow modern OPS1 saves (v84-v100+) with automatic compatibility mapping
+	if(saved_version > 200)
 	{
-		fprintf(stderr, "Save from newer version\n");
+		fprintf(stderr, "Save from unsupported version %d\n", saved_version);
 		return 2;
 	}
 		
@@ -1216,15 +1277,22 @@ int parse_save_OPS(void *save, int size, int replace, int x0, int y0, unsigned c
 			for(y = 0; y < blockH; y++)
 			{
 				if (wallData[y*blockW+x])
-					bmap[blockY+y][blockX+x] = wallData[y*blockW+x];
-				if (wallData[y*blockW+x] == WL_FAN && fanData)
 				{
-					if(j+1 >= fanDataLen)
+					unsigned char mw = map_ops_wall(wallData[y*blockW+x], saved_version);
+					if (mw)
+						bmap[blockY+y][blockX+x] = mw;
+					if (mw == WL_FAN && fanData)
 					{
-						fprintf(stderr, "Not enough fan data\n");
+						if(j+1 >= fanDataLen)
+						{
+							fprintf(stderr, "Not enough fan data\n");
+						}
+						else
+						{
+							fvx[blockY+y][blockX+x] = (fanData[j++]-127.0f)/64.0f;
+							fvy[blockY+y][blockX+x] = (fanData[j++]-127.0f)/64.0f;
+						}
 					}
-					fvx[blockY+y][blockX+x] = (fanData[j++]-127.0f)/64.0f;
-					fvy[blockY+y][blockX+x] = (fanData[j++]-127.0f)/64.0f;
 				}
 			}
 		}
@@ -1278,6 +1346,7 @@ int parse_save_OPS(void *save, int size, int replace, int x0, int y0, unsigned c
 						goto fail;
 					x = saved_x + fullX;
 					y = saved_y + fullY;
+					unsigned ptype = partsData[i];
 					fieldDescriptor = partsData[i+1];
 					fieldDescriptor |= partsData[i+2] << 8;
 					if(x >= XRES || x < 0 || y >= YRES || y < 0)
@@ -1285,8 +1354,6 @@ int parse_save_OPS(void *save, int size, int replace, int x0, int y0, unsigned c
 						fprintf(stderr, "Out of range [%d]: %d %d, [%d, %d], [%d, %d]\n", i, x, y, (unsigned)partsData[i+1], (unsigned)partsData[i+2], (unsigned)partsData[i+3], (unsigned)partsData[i+4]);
 						goto fail;
 					}
-					if(partsData[i] >= PT_NUM || !ptypes[partsData[i]].enabled)
-						partsData[i] = PT_DMND;	//Replace all invalid elements with diamond
 					if(pmap[y][x] && posCount==0) // Check posCount to make sure an existing particle is not replaced twice if two particles are saved in that position
 					{
 						//Replace existing particle or allocated block
@@ -1312,15 +1379,25 @@ int parse_save_OPS(void *save, int size, int replace, int x0, int y0, unsigned c
 					memset(&(partsptr[newIndex]), 0, sizeof(particle));
 					
 					//Required fields
-					partsptr[newIndex].type = partsData[i];
 					partsptr[newIndex].x = x;
 					partsptr[newIndex].y = y;
 					i+=3;
+
+					//Modern OPS1: 2nd byte of element type
+					if(fieldDescriptor & 0x4000)
+					{
+						if(i >= partsDataLen) goto fail;
+						ptype |= ((unsigned)partsData[i++]) << 8;
+					}
+					if(ptype >= PT_NUM || !ptypes[ptype].enabled)
+						ptype = PT_DMND;	//Replace all unknown modern elements with diamond
+					partsptr[newIndex].type = ptype;
 					
 					//Read temp
 					if(fieldDescriptor & 0x01)
 					{
 						//Full 16bit int
+						if(i+1 >= partsDataLen) goto fail;
 						tempTemp = partsData[i++];
 						tempTemp |= (((unsigned)partsData[i++]) << 8);
 						partsptr[newIndex].temp = tempTemp;
@@ -1328,8 +1405,16 @@ int parse_save_OPS(void *save, int size, int replace, int x0, int y0, unsigned c
 					else
 					{
 						//1 Byte room temp offset
+						if(i >= partsDataLen) goto fail;
 						tempTemp = (char)partsData[i++];
 						partsptr[newIndex].temp = tempTemp+294.15f;
+					}
+
+					//Modern OPS1: 3rd byte of fieldDescriptor
+					if(fieldDescriptor & 0x8000)
+					{
+						if(i >= partsDataLen) goto fail;
+						fieldDescriptor |= ((unsigned)partsData[i++]) << 16;
 					}
 					
 					//Read life
@@ -1415,6 +1500,14 @@ int parse_save_OPS(void *save, int size, int replace, int x0, int y0, unsigned c
 							if(i >= partsDataLen) goto fail;
 							partsptr[newIndex].tmp2 |= (((unsigned)partsData[i++]) << 8);
 						}
+					}
+
+					//Modern OPS1: skip tmp3 and tmp4 (4 bytes, or 8 bytes with 0x10000)
+					if(fieldDescriptor & 0x2000)
+					{
+						int skip = (fieldDescriptor & 0x10000) ? 8 : 4;
+						if(i + skip > partsDataLen) goto fail;
+						i += skip;
 					}
 					
 #ifdef OGLR
