@@ -6203,6 +6203,7 @@ savelist_e *get_local_saves(char *folder, char *search, int *results_ret)
 #ifdef MACOS9
 	*results_ret = 0;
 	return NULL;
+}
 #else
 	struct dirent *derp;
 	DIR *directory = opendir(folder);
@@ -6245,10 +6246,10 @@ savelist_e *get_local_saves(char *folder, char *search, int *results_ret)
 #else
 	closedir(directory);
 #endif
-#endif
 	*results_ret = results;
 	return new_savelist;
 }
+#endif
 
 void free_saveslist(savelist_e *saves)
 {
