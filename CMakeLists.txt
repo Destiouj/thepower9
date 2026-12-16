@@ -40,7 +40,7 @@ target_include_directories(tpt_core PUBLIC
     ${CMAKE_SOURCE_DIR}/includes
     ${CMAKE_SOURCE_DIR}/src/platform/macos9
 )
-target_compile_definitions(tpt_core PUBLIC NO_PTHREAD=1)
+target_compile_definitions(tpt_core PUBLIC NO_PTHREAD=1 USE_STDINT=1)
 target_compile_options(tpt_core PRIVATE -O2 -w -fcommon -Wno-implicit-function-declaration -Wno-int-conversion -Wno-incompatible-pointer-types)
 target_link_libraries(tpt_core PUBLIC tpt_bzip2 m)
 
