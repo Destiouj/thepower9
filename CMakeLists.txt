@@ -57,7 +57,11 @@ target_include_directories(tpt_core PUBLIC
     ${CMAKE_SOURCE_DIR}/src/platform/macos9
 )
 target_compile_definitions(tpt_core PUBLIC NO_PTHREAD=1 USE_STDINT=1)
-target_compile_options(tpt_core PRIVATE -O2 -w -fcommon -Wno-implicit-function-declaration -Wno-int-conversion -Wno-incompatible-pointer-types)
+if(PWR9_MACOS9)
+    target_compile_options(tpt_core PRIVATE -O3 -ffast-math -fno-math-errno -fomit-frame-pointer -mtune=750 -w -fcommon -Wno-implicit-function-declaration -Wno-int-conversion -Wno-incompatible-pointer-types)
+else()
+    target_compile_options(tpt_core PRIVATE -O2 -w -fcommon -Wno-implicit-function-declaration -Wno-int-conversion -Wno-incompatible-pointer-types)
+endif()
 target_link_libraries(tpt_core PUBLIC aura_engine tpt_bzip2 m)
 
 if(PWR9_MACOS9)
@@ -107,7 +111,7 @@ if(PWR9_MACOS9)
         CREATOR PWR9)
     target_sources(ThePower9 PRIVATE $<TARGET_OBJECTS:pwr9_fastmem>)
     target_compile_definitions(ThePower9 PRIVATE MACOS9=1 NO_PTHREAD=1 AU_HEAP_ZONE=1)
-    target_compile_options(ThePower9 PRIVATE -O2 -w -fcommon -Wno-implicit-function-declaration -Wno-int-conversion -Wno-incompatible-pointer-types)
+    target_compile_options(ThePower9 PRIVATE -O3 -ffast-math -fno-math-errno -fomit-frame-pointer -mtune=750 -w -fcommon -Wno-implicit-function-declaration -Wno-int-conversion -Wno-incompatible-pointer-types)
     target_link_libraries(ThePower9 tpt_core aura_engine AppearanceLib OpenTransportLib OpenTptInternetLib m)
 else()
     add_executable(test_power9

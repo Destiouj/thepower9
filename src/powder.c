@@ -55,6 +55,8 @@ unsigned pmap[YRES][XRES];
 int pmap_count[YRES][XRES];
 unsigned cb_pmap[YRES][XRES];
 unsigned photons[YRES][XRES];
+static int pmap_had_parts = 1;
+static int photons_had_parts = 1;
 
 void get_gravity_field(int x, int y, float particleGrav, float newtonGrav, float *pGravX, float *pGravY)
 {
@@ -723,12 +725,14 @@ inline void part_change_type(int i, int x, int y, int t)//changes the type of pa
 	if (ptypes[t].properties & TYPE_ENERGY)
 	{
 		photons[y][x] = t|(i<<8);
+		photons_had_parts = 1;
 		if ((pmap[y][x]>>8)==i)
 			pmap[y][x] = 0;
 	}
 	else
 	{
 		pmap[y][x] = t|(i<<8);
+		pmap_had_parts = 1;
 		if ((photons[y][x]>>8)==i)
 			photons[y][x] = 0;
 	}
@@ -1191,9 +1195,15 @@ inline int create_part(int p, int x, int y, int tv)//the function for creating a
 	}
 	//and finally set the pmap/photon maps to the newly created particle
 	if (ptypes[t].properties & TYPE_ENERGY)
+	{
 		photons[y][x] = t|(i<<8);
+		photons_had_parts = 1;
+	}
 	else if (t!=PT_STKM && t!=PT_STKM2 && t!=PT_FIGH)
+	{
 		pmap[y][x] = t|(i<<8);
+		pmap_had_parts = 1;
+	}
 		
 	//Fancy dust effects for powder types
 	if((ptypes[t].properties & TYPE_PART) && pretty_powder)
@@ -1253,6 +1263,7 @@ static void create_gain_photon(int pp)//photons from PHOT going through GLOW
 	parts[i].tmp = 0;
 	parts[i].pavg[0] = parts[i].pavg[1] = 0.0f;
 	photons[ny][nx] = PT_PHOT|(i<<8);
+	photons_had_parts = 1;
 
 	temp_bin = (int)((parts[i].temp-273.0f)*0.25f);
 	if (temp_bin < 0) temp_bin = 0;
@@ -1291,6 +1302,7 @@ static void create_cherenkov_photon(int pp)//photons from NEUT going through GLA
 	parts[i].tmp = 0;
 	parts[i].pavg[0] = parts[i].pavg[1] = 0.0f;
 	photons[ny][nx] = PT_PHOT|(i<<8);
+	photons_had_parts = 1;
 
 	if (lr) {
 		parts[i].vx = parts[pp].vx - 2.5f*parts[pp].vy;
@@ -1523,6 +1535,8 @@ void create_arc(int sx, int sy, int dx, int dy, int midpoints, int variance, int
 }
 
 //the main function for updating particles
+static int pmap_count_ready = 0;
+
 void update_particles_i(pixel *vid, int start, int inc)
 {
 	int i, j, x, y, t, nx, ny, r, surround_space, s, lt, rt, nt, nnx, nny, q, golnum, goldelete, z, neighbors, createdsomething;
@@ -1565,8 +1579,9 @@ void update_particles_i(pixel *vid, int start, int inc)
 	if (sys_pause&&!framerender)//do nothing if paused
 		return;
 		
-	if (force_stacking_check || (rand()%10)==0)
+	if (pmap_count_ready)
 	{
+		pmap_count_ready = 0;
 		force_stacking_check = 0;
 		excessive_stacking_found = 0;
 		for (y=0; y<YRES; y++)
@@ -2917,19 +2932,27 @@ movedone:
 }
 
 int parts_lastActiveIndex = NPART-1;
+static int stacking_frame = 0;
+
 void update_particles(pixel *vid)//doesn't update the particles themselves, but some other things
 {
 	int i, x, y, t;
 	int lastPartUsed = 0;
 	int lastPartUnused = -1;
+	int any_photons = 0;
+	int do_stack = (!sys_pause || framerender) && (force_stacking_check || ((stacking_frame++ % 10) == 0));
 #ifdef MT
 	int pt = 0, pc = 0;
 	pthread_t *InterThreads;
 #endif
 
-	memset(pmap, 0, sizeof(pmap));
-	memset(pmap_count, 0, sizeof(pmap_count));
-	memset(photons, 0, sizeof(photons));
+	if (pmap_had_parts || parts_lastActiveIndex > 0 || parts[0].type)
+		memset(pmap, 0, sizeof(pmap));
+	if (do_stack)
+		memset(pmap_count, 0, sizeof(pmap_count));
+	if (photons_had_parts)
+		memset(photons, 0, sizeof(photons));
+	pmap_count_ready = do_stack;
 	NUM_PARTS = 0;
 	for (i=0; i<=parts_lastActiveIndex; i++)//the particle loop that resets the pmap/photon maps every frame, to update them.
 	{
@@ -2941,7 +2964,10 @@ void update_particles(pixel *vid)//doesn't update the particles themselves, but 
 			if (x>=0 && y>=0 && x<XRES && y<YRES)
 			{
 				if (ptypes[t].properties & TYPE_ENERGY)
+				{
 					photons[y][x] = t|(i<<8);
+					any_photons = 1;
+				}
 				else
 				{
 					// Particles are sometimes allowed to go inside INVS and FILT
@@ -2950,7 +2976,7 @@ void update_particles(pixel *vid)//doesn't update the particles themselves, but 
 						pmap[y][x] = t|(i<<8);
 					// Count number of particles at each location, for excess stacking check
 					// (there are a few exceptions, including energy particles - currently no limit on stacking those)
-					if (t!=PT_THDR && t!=PT_EMBR && t!=PT_FIGH && t!=PT_PLSM)
+					if (do_stack && t!=PT_THDR && t!=PT_EMBR && t!=PT_FIGH && t!=PT_PLSM)
 						pmap_count[y][x]++;
 				}
 			}
@@ -2964,6 +2990,8 @@ void update_particles(pixel *vid)//doesn't update the particles themselves, but 
 			lastPartUnused = i;
 		}
 	}
+	pmap_had_parts = (NUM_PARTS > 0);
+	photons_had_parts = any_photons;
 	if (lastPartUnused==-1)
 	{
 		if (parts_lastActiveIndex>=NPART-1) pfree = -1;

@@ -81,11 +81,12 @@ enum {
 static WindowPtr g_win = NULL;
 static GWorldPtr g_gw = NULL;
 static int g_gw_depth = 32;
-static Uint32 *g_rgb32 = NULL;
 static int g_w = 0, g_h = 0;
 static int g_inited = 0;
 static int g_quit_queued = 0;
 static int g_mouse_x = 0, g_mouse_y = 0;
+static unsigned long g_last_wne_tick = 0;
+static unsigned long g_last_net_tick = 0;
 
 static AuMacEntropy *g_entropy = NULL;
 static AuOtNet *g_ot = NULL;
@@ -269,10 +270,6 @@ static void free_video(void)
         DisposeGWorld(g_gw);
         g_gw = NULL;
     }
-    if (g_rgb32) {
-        free(g_rgb32);
-        g_rgb32 = NULL;
-    }
     if (g_win) {
         DisposeWindow(g_win);
         g_win = NULL;
@@ -285,15 +282,74 @@ static void blit_gworld(void)
     if (!g_win || !g_gw)
         return;
     PixMapHandle pm = GetGWorldPixMap(g_gw);
-    if (g_gw_depth == 16 && g_rgb32) {
-        Uint16 *dst_base = (Uint16 *)GetPixBaseAddr(pm);
-        int dst_stride = ((**pm).rowBytes & 0x3FFF) / 2;
-        for (int y = 0; y < g_h; y++) {
-            const Uint32 *s = g_rgb32 + (size_t)y * (size_t)g_w;
-            Uint16 *d = dst_base + (size_t)y * (size_t)dst_stride;
-            for (int x = 0; x < g_w; x++) {
-                Uint32 p = s[x];
-                d[x] = (Uint16)(((p >> 9) & 0x7C00u) | ((p >> 6) & 0x03E0u) | ((p >> 3) & 0x001Fu));
+    GrafPtr saved;
+    GetPort(&saved);
+    SetPort((GrafPtr)g_win);
+    ForeColor(blackColor);
+    BackColor(whiteColor);
+    Rect src_r = {0, 0, (short)g_h, (short)g_w};
+    Rect dst_r = ((GrafPtr)g_win)->portRect;
+    CopyBits((BitMap *)*pm, &((GrafPtr)g_win)->portBits, &src_r, &dst_r, srcCopy, NULL);
+    SetPort(saved);
+}
+
+void mac9_blit_rgb32(const Uint32 *src, int src_pitch, int x, int y, int w, int h, int scale)
+{
+    if (!g_win || !g_gw || !src || w <= 0 || h <= 0)
+        return;
+    if (scale < 1)
+        scale = 1;
+    if (x < 0 || y < 0)
+        return;
+    int max_w = g_w / scale;
+    int max_h = g_h / scale;
+    if (x + w > max_w)
+        w = max_w - x;
+    if (y + h > max_h)
+        h = max_h - y;
+    if (w <= 0 || h <= 0)
+        return;
+
+    PixMapHandle pm = GetGWorldPixMap(g_gw);
+    int row_bytes = (**pm).rowBytes & 0x3FFF;
+    unsigned char *base = (unsigned char *)GetPixBaseAddr(pm);
+
+    if (g_gw_depth == 32) {
+        if (x == 0 && w == src_pitch && row_bytes == w * 4) {
+            memcpy(base + (size_t)y * (size_t)row_bytes, src, (size_t)w * (size_t)h * 4u);
+        } else {
+            size_t row_cp = (size_t)w * 4u;
+            for (int j = 0; j < h; j++) {
+                memcpy(base + (size_t)(y + j) * (size_t)row_bytes + (size_t)x * 4u,
+                       src + (size_t)j * (size_t)src_pitch, row_cp);
+            }
+        }
+    } else if (g_gw_depth == 16) {
+        /* Single fused xRGB8888 -> Mac RGB555 pass writing 2 pixels per 32-bit store. */
+        int dst_stride = row_bytes >> 1;
+        int w4 = w & ~3;
+        for (int j = 0; j < h; j++) {
+            const Uint32 *s = src + (size_t)j * (size_t)src_pitch;
+            Uint16 *d = (Uint16 *)base + (size_t)(y + j) * (size_t)dst_stride + x;
+            int i = 0;
+            if ((((uintptr_t)d) & 3u) == 0) {
+                Uint32 *d32 = (Uint32 *)d;
+                for (; i < w4; i += 4) {
+                    Uint32 p0 = s[i];
+                    Uint32 p1 = s[i + 1];
+                    Uint32 p2 = s[i + 2];
+                    Uint32 p3 = s[i + 3];
+                    Uint32 q0 = ((p0 >> 9) & 0x7C00u) | ((p0 >> 6) & 0x03E0u) | ((p0 >> 3) & 0x001Fu);
+                    Uint32 q1 = ((p1 >> 9) & 0x7C00u) | ((p1 >> 6) & 0x03E0u) | ((p1 >> 3) & 0x001Fu);
+                    Uint32 q2 = ((p2 >> 9) & 0x7C00u) | ((p2 >> 6) & 0x03E0u) | ((p2 >> 3) & 0x001Fu);
+                    Uint32 q3 = ((p3 >> 9) & 0x7C00u) | ((p3 >> 6) & 0x03E0u) | ((p3 >> 3) & 0x001Fu);
+                    d32[i >> 1] = (q0 << 16) | q1;
+                    d32[(i >> 1) + 1] = (q2 << 16) | q3;
+                }
+            }
+            for (; i < w; i++) {
+                Uint32 p = s[i];
+                d[i] = (Uint16)(((p >> 9) & 0x7C00u) | ((p >> 6) & 0x03E0u) | ((p >> 3) & 0x001Fu));
             }
         }
     }
@@ -303,8 +359,9 @@ static void blit_gworld(void)
     SetPort((GrafPtr)g_win);
     ForeColor(blackColor);
     BackColor(whiteColor);
-    Rect r = {0, 0, (short)g_h, (short)g_w};
-    CopyBits((BitMap *)*pm, &((GrafPtr)g_win)->portBits, &r, &r, srcCopy, NULL);
+    Rect src_r = {(short)y, (short)x, (short)(y + h), (short)(x + w)};
+    Rect dst_r = {(short)(y * scale), (short)(x * scale), (short)((y + h) * scale), (short)((x + w) * scale)};
+    CopyBits((BitMap *)*pm, &((GrafPtr)g_win)->portBits, &src_r, &dst_r, srcCopy, NULL);
     SetPort(saved);
 }
 
@@ -394,20 +451,33 @@ SDL_Surface *SDL_SetVideoMode(int width, int height, int bpp, Uint32 flags)
     if (!g_win)
         return NULL;
 
-    CGrafPtr cport = (CGrafPtr)g_win;
-    g_gw_depth = 32;
-    if ((cport->portVersion & 0xC000) == 0xC000 && cport->portPixMap) {
-        if ((**cport->portPixMap).pixelSize <= 16)
-            g_gw_depth = 16;
-    }
-
+    /* Create screen-device-matched GWorld (depth 0 + GetMainDevice) so QuickDraw
+     * hits the ATI Rage 2D hardware BitBlt fast path with zero color translation. */
     Rect gr = {0, 0, (short)height, (short)width};
-    if (NewGWorld(&g_gw, (short)g_gw_depth, &gr, NULL, NULL, 0) != noErr || !g_gw) {
+    GDHandle main_dev = GetMainDevice();
+    QDErr qerr = NewGWorld(&g_gw, 0, &gr, NULL, main_dev, useTempMem);
+    if (qerr != noErr || !g_gw)
+        qerr = NewGWorld(&g_gw, 0, &gr, NULL, main_dev, 0);
+    if (qerr != noErr || !g_gw)
+        qerr = NewGWorld(&g_gw, 32, &gr, NULL, NULL, 0);
+    if (qerr != noErr || !g_gw) {
         free_video();
         return NULL;
     }
     PixMapHandle pm = GetGWorldPixMap(g_gw);
     LockPixels(pm);
+    g_gw_depth = (**pm).pixelSize;
+    if (g_gw_depth != 16 && g_gw_depth != 32) {
+        DisposeGWorld(g_gw);
+        g_gw = NULL;
+        g_gw_depth = 32;
+        if (NewGWorld(&g_gw, 32, &gr, NULL, NULL, 0) != noErr || !g_gw) {
+            free_video();
+            return NULL;
+        }
+        pm = GetGWorldPixMap(g_gw);
+        LockPixels(pm);
+    }
 
     g_w = width;
     g_h = height;
@@ -415,19 +485,8 @@ SDL_Surface *SDL_SetVideoMode(int width, int height, int bpp, Uint32 flags)
     g_surf.format = &g_fmt;
     g_surf.w = width;
     g_surf.h = height;
-
-    if (g_gw_depth == 32) {
-        g_surf.pixels = GetPixBaseAddr(pm);
-        g_surf.pitch = (Uint16)((**pm).rowBytes & 0x3FFF);
-    } else {
-        g_rgb32 = (Uint32 *)calloc((size_t)width * (size_t)height, sizeof(Uint32));
-        if (!g_rgb32) {
-            free_video();
-            return NULL;
-        }
-        g_surf.pixels = g_rgb32;
-        g_surf.pitch = (Uint16)(width * 4);
-    }
+    g_surf.pixels = GetPixBaseAddr(pm);
+    g_surf.pitch = (Uint16)((**pm).rowBytes & 0x3FFF);
     return &g_surf;
 }
 
@@ -451,7 +510,12 @@ int SDL_PollEvent(SDL_Event *event)
 {
     if (!event)
         return 0;
-    mac9_net_pump();
+    unsigned long now = TickCount();
+    bool net_active = updater_busy() || (g_net && au_net_active(g_net) > 0);
+    if (net_active || (unsigned long)(now - g_last_net_tick) >= 30UL) {
+        g_last_net_tick = now;
+        mac9_net_pump();
+    }
     if (g_quit_queued) {
         g_quit_queued = 0;
         memset(event, 0, sizeof *event);
@@ -460,6 +524,12 @@ int SDL_PollEvent(SDL_Event *event)
     }
 
     EventRecord ev;
+    /* Avoid per-frame WaitNextEvent Process Manager yields when no event is queued;
+     * still yield cooperatively at ~30 Hz (every 2 ticks) or whenever an event waits. */
+    if (!EventAvail(everyEvent, &ev) && !net_active && (unsigned long)(now - g_last_wne_tick) < 2UL)
+        return 0;
+    g_last_wne_tick = now;
+
     while (WaitNextEvent(everyEvent, &ev, 0L, NULL)) {
         if (g_entropy)
             au_mac_entropy_event(g_entropy, &ev);

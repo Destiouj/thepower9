@@ -578,10 +578,16 @@ void sdl_blit_2(int x, int y, int w, int h, pixel *src, int pitch)
 	SDL_UpdateRect(sdl_scrn,0,0,0,0);
 }
 
+#ifdef MACOS9
+extern void mac9_blit_rgb32(const Uint32 *src, int src_pitch, int x, int y, int w, int h, int scale);
+#endif
+
 void sdl_blit(int x, int y, int w, int h, pixel *src, int pitch)
 {
 #if defined(OGLR)
         ogl_blit(x, y, w, h, src, pitch, sdl_scale);
+#elif defined(MACOS9)
+	mac9_blit_rgb32((const Uint32 *)src, pitch, x, y, w, h, sdl_scale);
 #else
 	if (sdl_scale == 2)
 		sdl_blit_2(x, y, w, h, src, pitch);
@@ -920,7 +926,11 @@ inline int drawchar(pixel *vid, int x, int y, int c, int r, int g, int b, int a)
 				ba = *(rp++);
 				bn = 8;
 			}
-			drawpixel(vid, x+i, y+j, r, g, b, ((ba&3)*a)/3);
+			{
+				int pxa = ba & 3;
+				if (pxa)
+					drawpixel(vid, x+i, y+j, r, g, b, (pxa*a)/3);
+			}
 			ba >>= 2;
 			bn -= 2;
 		}
@@ -941,7 +951,9 @@ int addchar(pixel *vid, int x, int y, int c, int r, int g, int b, int a)
 				bn = 8;
 			}
 			{
-			addpixel(vid, x+i, y+j, r, g, b, ((ba&3)*a)/3);
+				int pxa = ba & 3;
+				if (pxa)
+					addpixel(vid, x+i, y+j, r, g, b, (pxa*a)/3);
 			}
 			ba >>= 2;
 			bn -= 2;
@@ -3511,7 +3523,18 @@ void render_gravlensing(pixel *src, pixel * dst)
 
 void render_fire(pixel *vid)
 {
-	int i,j,x,y,r,g,b,nx,ny;
+	int i,j,x,y,r,g,b;
+	/* Fast-skip entire fire blur when no fire/glow cells are active. */
+	const unsigned int *fr32 = (const unsigned int *)fire_r;
+	const unsigned int *fg32 = (const unsigned int *)fire_g;
+	const unsigned int *fb32 = (const unsigned int *)fire_b;
+	unsigned int any = 0;
+	int nwords = (int)(sizeof(fire_r) / sizeof(unsigned int));
+	for (i = 0; i < nwords; i++)
+		any |= fr32[i] | fg32[i] | fb32[i];
+	if (!any)
+		return;
+
 	for (j=0; j<YRES/CELL; j++)
 		for (i=0; i<XRES/CELL; i++)
 		{
@@ -3519,26 +3542,65 @@ void render_fire(pixel *vid)
 			g = fire_g[j][i];
 			b = fire_b[j][i];
 			if (r || g || b)
-				for (y=-CELL; y<2*CELL; y++)
-					for (x=-CELL; x<2*CELL; x++)
-						addpixel(vid, i*CELL+x, j*CELL+y, r, g, b, fire_alpha[y+CELL][x+CELL]);
-			r *= 8;
-			g *= 8;
-			b *= 8;
-			for (y=-1; y<2; y++)
-				for (x=-1; x<2; x++)
-					if ((x || y) && i+x>=0 && j+y>=0 && i+x<XRES/CELL && j+y<YRES/CELL)
+			{
+				int bx = i*CELL;
+				int by = j*CELL;
+				int y0 = (by - CELL < 0) ? -by : -CELL;
+				int y1 = (by + 2*CELL > YRES) ? (YRES - by) : 2*CELL;
+				int x0 = (bx - CELL < 0) ? -bx : -CELL;
+				int x1 = (bx + 2*CELL > XRES) ? (XRES - bx) : 2*CELL;
+				for (y=y0; y<y1; y++)
+				{
+					pixel *row = vid + (by+y)*(XRES+BARSIZE) + bx;
+					const unsigned int *fa = fire_alpha[y+CELL];
+					for (x=x0; x<x1; x++)
 					{
-						r += fire_r[j+y][i+x];
-						g += fire_g[j+y][i+x];
-						b += fire_b[j+y][i+x];
+						int a = (int)fa[x+CELL];
+						if (!a)
+							continue;
+						pixel t = row[x];
+						int tr = ((a*r) >> 8) + PIXR(t);
+						int tg = ((a*g) >> 8) + PIXG(t);
+						int tb = ((a*b) >> 8) + PIXB(t);
+						if (tr > 255) tr = 255;
+						if (tg > 255) tg = 255;
+						if (tb > 255) tb = 255;
+						row[x] = PIXRGB(tr, tg, tb);
 					}
-			r /= 16;
-			g /= 16;
-			b /= 16;
-			fire_r[j][i] = r>4 ? r-4 : 0;
-			fire_g[j][i] = g>4 ? g-4 : 0;
-			fire_b[j][i] = b>4 ? b-4 : 0;
+				}
+			}
+			if (j > 0 && j < YRES/CELL-1 && i > 0 && i < XRES/CELL-1)
+			{
+				int sr = (r<<3) + fire_r[j-1][i-1] + fire_r[j-1][i] + fire_r[j-1][i+1]
+					+ fire_r[j][i-1] + fire_r[j][i+1]
+					+ fire_r[j+1][i-1] + fire_r[j+1][i] + fire_r[j+1][i+1];
+				int sg = (g<<3) + fire_g[j-1][i-1] + fire_g[j-1][i] + fire_g[j-1][i+1]
+					+ fire_g[j][i-1] + fire_g[j][i+1]
+					+ fire_g[j+1][i-1] + fire_g[j+1][i] + fire_g[j+1][i+1];
+				int sb = (b<<3) + fire_b[j-1][i-1] + fire_b[j-1][i] + fire_b[j-1][i+1]
+					+ fire_b[j][i-1] + fire_b[j][i+1]
+					+ fire_b[j+1][i-1] + fire_b[j+1][i] + fire_b[j+1][i+1];
+				sr >>= 4; sg >>= 4; sb >>= 4;
+				fire_r[j][i] = sr>4 ? (unsigned char)(sr-4) : 0;
+				fire_g[j][i] = sg>4 ? (unsigned char)(sg-4) : 0;
+				fire_b[j][i] = sb>4 ? (unsigned char)(sb-4) : 0;
+			}
+			else
+			{
+				r *= 8; g *= 8; b *= 8;
+				for (y=-1; y<2; y++)
+					for (x=-1; x<2; x++)
+						if ((x || y) && i+x>=0 && j+y>=0 && i+x<XRES/CELL && j+y<YRES/CELL)
+						{
+							r += fire_r[j+y][i+x];
+							g += fire_g[j+y][i+x];
+							b += fire_b[j+y][i+x];
+						}
+				r >>= 4; g >>= 4; b >>= 4;
+				fire_r[j][i] = r>4 ? (unsigned char)(r-4) : 0;
+				fire_g[j][i] = g>4 ? (unsigned char)(g-4) : 0;
+				fire_b[j][i] = b>4 ? (unsigned char)(b-4) : 0;
+			}
 		}
 }
 

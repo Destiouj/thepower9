@@ -136,7 +136,15 @@ void update_air(void)
 	int x, y, i, j;
 	float dp, dx, dy, f, tx, ty;
 	
+	if (airMode == 3) { //0 Air
+		memset(vx, 0, sizeof(vx));
+		memset(vy, 0, sizeof(vy));
+		memset(pv, 0, sizeof(pv));
+		return;
+	}
+
 	if (airMode != 4) { //airMode 4 is no air/pressure update
+		int any_air = 0;
 
 		for (i=0; i<YRES/CELL; i++) //reduces pressure/velocity on the edges every frame
 		{
@@ -182,83 +190,109 @@ void update_air(void)
 					vy[j][i] = 0.0f;
 					vy[j-1][i] = 0.0f;
 				}
+				if (bmap[j][i] == WL_FAN)
+					any_air = 1;
 			}
 		}
 
 		for (y=1; y<YRES/CELL; y++) //pressure adjustments from velocity
 			for (x=1; x<XRES/CELL; x++)
 			{
-				dp = 0.0f;
-				dp += vx[y][x-1] - vx[y][x];
-				dp += vy[y-1][x] - vy[y][x];
-				pv[y][x] *= AIR_PLOSS;
-				pv[y][x] += dp*AIR_TSTEPP;
+				dp = (vx[y][x-1] - vx[y][x]) + (vy[y-1][x] - vy[y][x]);
+				float np = pv[y][x]*AIR_PLOSS + dp*AIR_TSTEPP;
+				pv[y][x] = np;
+				if (np != 0.0f)
+					any_air = 1;
 			}
 
 		for (y=0; y<YRES/CELL-1; y++) //velocity adjustments from pressure
 			for (x=0; x<XRES/CELL-1; x++)
 			{
-				dx = dy = 0.0f;
-				dx += pv[y][x] - pv[y][x+1];
-				dy += pv[y][x] - pv[y+1][x];
-				vx[y][x] *= AIR_VLOSS;
-				vy[y][x] *= AIR_VLOSS;
-				vx[y][x] += dx*AIR_TSTEPV;
-				vy[y][x] += dy*AIR_TSTEPV;
+				dx = pv[y][x] - pv[y][x+1];
+				dy = pv[y][x] - pv[y+1][x];
+				float nvx = vx[y][x]*AIR_VLOSS + dx*AIR_TSTEPV;
+				float nvy = vy[y][x]*AIR_VLOSS + dy*AIR_TSTEPV;
 				if (bmap_blockair[y][x] || bmap_blockair[y][x+1])
-					vx[y][x] = 0;
+					nvx = 0.0f;
 				if (bmap_blockair[y][x] || bmap_blockair[y+1][x])
-					vy[y][x] = 0;
+					nvy = 0.0f;
+				vx[y][x] = nvx;
+				vy[y][x] = nvy;
+				if (nvx != 0.0f || nvy != 0.0f)
+					any_air = 1;
 			}
+
+		if (!any_air)
+			return;
+
+		const float k0 = kernel[4];
+		const float k1 = kernel[1];
+		const float k2 = kernel[0];
 
 		for (y=0; y<YRES/CELL; y++) //update velocity and pressure
 			for (x=0; x<XRES/CELL; x++)
 			{
-				dx = 0.0f;
-				dy = 0.0f;
-				dp = 0.0f;
-				for (j=-1; j<2; j++)
-					for (i=-1; i<2; i++)
-						if (y+j>0 && y+j<YRES/CELL-1 &&
-						        x+i>0 && x+i<XRES/CELL-1 &&
-						        !bmap_blockair[y+j][x+i])
-						{
-							f = kernel[i+1+(j+1)*3];
-							dx += vx[y+j][x+i]*f;
-							dy += vy[y+j][x+i]*f;
-							dp += pv[y+j][x+i]*f;
-						}
-						else
-						{
-							f = kernel[i+1+(j+1)*3];
-							dx += vx[y][x]*f;
-							dy += vy[y][x]*f;
-							dp += pv[y][x]*f;
-						}
-
-				tx = x - dx*0.7f;
-				ty = y - dy*0.7f;
-				i = (int)tx;
-				j = (int)ty;
-				tx -= i;
-				ty -= j;
-				if (i>=2 && i<XRES/CELL-3 &&
-				        j>=2 && j<YRES/CELL-3)
+				if (y > 1 && y < YRES/CELL-2 && x > 1 && x < XRES/CELL-2 &&
+					!(bmap_blockair[y-1][x-1] | bmap_blockair[y-1][x] | bmap_blockair[y-1][x+1] |
+					  bmap_blockair[y][x-1]   | bmap_blockair[y][x]   | bmap_blockair[y][x+1] |
+					  bmap_blockair[y+1][x-1] | bmap_blockair[y+1][x] | bmap_blockair[y+1][x+1]))
 				{
-					dx *= 1.0f - AIR_VADV;
-					dy *= 1.0f - AIR_VADV;
+					/* Fast unblocked interior symmetric 3x3 Gaussian stencil (9 mul vs 27 + 9 branches). */
+					dx = vx[y][x]*k0
+						+ (vx[y][x-1] + vx[y][x+1] + vx[y-1][x] + vx[y+1][x])*k1
+						+ (vx[y-1][x-1] + vx[y-1][x+1] + vx[y+1][x-1] + vx[y+1][x+1])*k2;
+					dy = vy[y][x]*k0
+						+ (vy[y][x-1] + vy[y][x+1] + vy[y-1][x] + vy[y+1][x])*k1
+						+ (vy[y-1][x-1] + vy[y-1][x+1] + vy[y+1][x-1] + vy[y+1][x+1])*k2;
+					dp = pv[y][x]*k0
+						+ (pv[y][x-1] + pv[y][x+1] + pv[y-1][x] + pv[y+1][x])*k1
+						+ (pv[y-1][x-1] + pv[y-1][x+1] + pv[y+1][x-1] + pv[y+1][x+1])*k2;
+				}
+				else
+				{
+					dx = 0.0f;
+					dy = 0.0f;
+					dp = 0.0f;
+					for (j=-1; j<2; j++)
+						for (i=-1; i<2; i++)
+							if (y+j>0 && y+j<YRES/CELL-1 &&
+							        x+i>0 && x+i<XRES/CELL-1 &&
+							        !bmap_blockair[y+j][x+i])
+							{
+								f = kernel[i+1+(j+1)*3];
+								dx += vx[y+j][x+i]*f;
+								dy += vy[y+j][x+i]*f;
+								dp += pv[y+j][x+i]*f;
+							}
+							else
+							{
+								f = kernel[i+1+(j+1)*3];
+								dx += vx[y][x]*f;
+								dy += vy[y][x]*f;
+								dp += pv[y][x]*f;
+							}
+				}
 
-					dx += AIR_VADV*(1.0f-tx)*(1.0f-ty)*vx[j][i];
-					dy += AIR_VADV*(1.0f-tx)*(1.0f-ty)*vy[j][i];
-
-					dx += AIR_VADV*tx*(1.0f-ty)*vx[j][i+1];
-					dy += AIR_VADV*tx*(1.0f-ty)*vy[j][i+1];
-
-					dx += AIR_VADV*(1.0f-tx)*ty*vx[j+1][i];
-					dy += AIR_VADV*(1.0f-tx)*ty*vy[j+1][i];
-
-					dx += AIR_VADV*tx*ty*vx[j+1][i+1];
-					dy += AIR_VADV*tx*ty*vy[j+1][i+1];
+				if (dx != 0.0f || dy != 0.0f)
+				{
+					tx = x - dx*0.7f;
+					ty = y - dy*0.7f;
+					i = (int)tx;
+					j = (int)ty;
+					tx -= i;
+					ty -= j;
+					if (i>=2 && i<XRES/CELL-3 &&
+					        j>=2 && j<YRES/CELL-3)
+					{
+						float omt = 1.0f - tx;
+						float omy = 1.0f - ty;
+						float w00 = AIR_VADV * omt * omy;
+						float w10 = AIR_VADV * tx * omy;
+						float w01 = AIR_VADV * omt * ty;
+						float w11 = AIR_VADV * tx * ty;
+						dx = dx * (1.0f - AIR_VADV) + w00*vx[j][i] + w10*vx[j][i+1] + w01*vx[j+1][i] + w11*vx[j+1][i+1];
+						dy = dy * (1.0f - AIR_VADV) + w00*vy[j][i] + w10*vy[j][i+1] + w01*vy[j+1][i] + w11*vy[j+1][i+1];
+					}
 				}
 
 				if (bmap[y][x] == WL_FAN)
@@ -268,33 +302,14 @@ void update_air(void)
 				}
 				// pressure/velocity caps
 				if (dp > 256.0f) dp = 256.0f;
-				if (dp < -256.0f) dp = -256.0f;
+				else if (dp < -256.0f) dp = -256.0f;
 				if (dx > 256.0f) dx = 256.0f;
-				if (dx < -256.0f) dx = -256.0f;
+				else if (dx < -256.0f) dx = -256.0f;
 				if (dy > 256.0f) dy = 256.0f;
-				if (dy < -256.0f) dy = -256.0f;
+				else if (dy < -256.0f) dy = -256.0f;
 
-
-				switch (airMode)
-				{
-				default:
-				case 0:  //Default
-					break;
-				case 1:  //0 Pressure
-					dp = 0.0f;
-					break;
-				case 2:  //0 Velocity
-					dx = 0.0f;
-					dy = 0.0f;
-					break;
-				case 3: //0 Air
-					dx = 0.0f;
-					dy = 0.0f;
-					dp = 0.0f;
-					break;
-				case 4: //No Update
-					break;
-				}
+				if (airMode == 1) dp = 0.0f;
+				else if (airMode == 2) { dx = 0.0f; dy = 0.0f; }
 
 				ovx[y][x] = dx;
 				ovy[y][x] = dy;
