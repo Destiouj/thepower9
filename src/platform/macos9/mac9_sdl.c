@@ -18,8 +18,24 @@ static SDL_VideoInfo g_vinfo = { 800, 600 };
 
 #ifdef MACOS9
 #include <Multiverse.h>
+#include <stdio.h>
 #include <sys/stat.h>
 #include <time.h>
+
+#include "core/core.h"
+#include "net/net.h"
+#include "net/roots.h"
+#include "platform/macos9/appearance.h"
+#include "platform/macos9/clock_mac.h"
+#include "platform/macos9/entropy.h"
+#include "platform/macos9/net_ot.h"
+#include "mac9_net.h"
+#include "updater.h"
+#include "version.h"
+
+static const unsigned char kEmbeddedRoots[] = {
+#embed "../../../assets/aura-roots.bin"
+};
 
 int mkdir(const char *path, mode_t mode)
 {
@@ -57,7 +73,9 @@ int clock_gettime(clockid_t clk_id, struct timespec *tp)
 enum {
     kMenuApple = 128,
     kMenuFile = 129,
-    kFileQuit = 1
+    kFileUpdate = 1,
+    kFileVersions = 2,
+    kFileQuit = 4
 };
 
 static WindowPtr g_win = NULL;
@@ -68,6 +86,12 @@ static int g_w = 0, g_h = 0;
 static int g_inited = 0;
 static int g_quit_queued = 0;
 static int g_mouse_x = 0, g_mouse_y = 0;
+
+static AuMacEntropy *g_entropy = NULL;
+static AuOtNet *g_ot = NULL;
+static AuNet *g_net = NULL;
+static AuRootStore *g_roots = NULL;
+static bool g_updater_running = true;
 
 static void to_pstr(const char *s, Str255 out)
 {
@@ -174,6 +198,9 @@ static void handle_menu(long choice)
     short item = (short)(choice & 0xFFFF);
     if (menu == kMenuApple) {
         if (item == 1) {
+            Str255 vp;
+            to_pstr(PWR9_VERSION, vp);
+            ParamText(vp, (ConstStr255Param) "\p", (ConstStr255Param) "\p", (ConstStr255Param) "\p");
             InitCursor();
             Alert(138, NULL);
         } else {
@@ -182,10 +209,58 @@ static void handle_menu(long choice)
             OpenDeskAcc(da);
         }
     } else if (menu == kMenuFile) {
-        if (item == kFileQuit)
+        if (item == kFileUpdate)
+            updater_check_now();
+        else if (item == kFileVersions)
+            updater_open_versions();
+        else if (item == kFileQuit)
             g_quit_queued = 1;
     }
     HiliteMenu(0);
+}
+
+static void on_aura_oom(size_t bytes)
+{
+    char buf[32];
+    Str255 p;
+    snprintf(buf, sizeof buf, "%lu", (unsigned long)bytes);
+    to_pstr(buf, p);
+    ParamText(p, (ConstStr255Param) "\p", (ConstStr255Param) "\p", (ConstStr255Param) "\p");
+    InitCursor();
+    StopAlert(130, NULL);
+    ExitToShell();
+}
+
+static void init_network(void)
+{
+    g_entropy = au_mac_entropy_new();
+    long err = 0;
+    g_ot = au_ot_net_new(g_entropy, &err);
+    if (!g_ot)
+        return;
+    g_net = au_net_new(au_ot_net_ops(g_ot));
+    char rerr[128] = {0};
+    g_roots = au_roots_load(kEmbeddedRoots, sizeof kEmbeddedRoots, rerr, sizeof rerr);
+    if (g_roots)
+        au_net_set_roots(g_net, g_roots);
+    g_updater_running = true;
+    if (g_net)
+        updater_init(g_net, &g_updater_running, true, NULL);
+}
+
+AuNet *mac9_get_net(void) { return g_net; }
+
+void mac9_net_pump(void)
+{
+    if (g_entropy)
+        au_mac_entropy_idle(g_entropy);
+    if (g_net)
+        au_net_pump(g_net);
+    if (g_ot)
+        au_ot_net_idle(g_ot);
+    updater_idle();
+    if (!g_updater_running)
+        g_quit_queued = 1;
 }
 
 static void free_video(void)
@@ -245,6 +320,8 @@ int SDL_Init(Uint32 flags)
     TEInit();
     InitDialogs(NULL);
     InitCursor();
+    RegisterAppearanceClient();
+    au_set_oom_handler(on_aura_oom);
 
     Handle mbar = GetNewMBar(128);
     if (mbar) {
@@ -252,6 +329,8 @@ int SDL_Init(Uint32 flags)
         AppendResMenu(GetMenuHandle(kMenuApple), 'DRVR');
         DrawMenuBar();
     }
+
+    init_network();
 
     Rect sr = qd.screenBits.bounds;
     g_vinfo.current_w = sr.right - sr.left;
@@ -262,7 +341,26 @@ int SDL_Init(Uint32 flags)
 
 void SDL_Quit(void)
 {
+    updater_shutdown();
+    if (g_net) {
+        au_net_free(g_net);
+        g_net = NULL;
+    }
+    if (g_roots) {
+        au_roots_free(g_roots);
+        g_roots = NULL;
+    }
+    if (g_ot) {
+        au_ot_net_free(g_ot);
+        g_ot = NULL;
+    }
+    if (g_entropy) {
+        au_mac_entropy_free(g_entropy);
+        g_entropy = NULL;
+    }
     free_video();
+    UnregisterAppearanceClient();
+    updater_finish_relaunch();
 }
 
 void mac9_oom_alert(void)
@@ -270,7 +368,7 @@ void mac9_oom_alert(void)
     if (!g_inited)
         SDL_Init(SDL_INIT_VIDEO);
     InitCursor();
-    Alert(139, NULL);
+    Alert(140, NULL);
 }
 
 const char *SDL_GetError(void) { return "Mac OS 9 QuickDraw error"; }
@@ -353,6 +451,7 @@ int SDL_PollEvent(SDL_Event *event)
 {
     if (!event)
         return 0;
+    mac9_net_pump();
     if (g_quit_queued) {
         g_quit_queued = 0;
         memset(event, 0, sizeof *event);
@@ -362,6 +461,10 @@ int SDL_PollEvent(SDL_Event *event)
 
     EventRecord ev;
     while (WaitNextEvent(everyEvent, &ev, 0L, NULL)) {
+        if (g_entropy)
+            au_mac_entropy_event(g_entropy, &ev);
+        if (updater_handle_event(&ev))
+            continue;
         switch (ev.what) {
         case mouseDown: {
             WindowPtr hw = NULL;

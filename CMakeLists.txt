@@ -10,10 +10,25 @@ endif()
 
 if(CMAKE_SYSTEM_NAME MATCHES "Retro")
     set(PWR9_MACOS9 ON)
+    set(AURA_MACOS9 ON)
+    set(AURA_UA_KIND 0)
 else()
     set(PWR9_MACOS9 OFF)
+    set(AURA_MACOS9 OFF)
+    set(AURA_UA_KIND 2)
 endif()
 
+file(GLOB AURA_ENGINE_SOURCES CONFIGURE_DEPENDS
+    src/core/*.c
+    src/url/*.c
+    src/codec/*.c
+    src/net/*.c)
+add_library(aura_engine STATIC ${AURA_ENGINE_SOURCES})
+target_include_directories(aura_engine PUBLIC src)
+target_compile_definitions(aura_engine PUBLIC AU_UA_KIND=${AURA_UA_KIND})
+set_property(SOURCE ${AURA_ENGINE_SOURCES} APPEND PROPERTY COMPILE_DEFINITIONS AU_HEAP_ZONE=1)
+
+include(third_party/mbedtls.cmake)
 include(third_party/bzip2.cmake)
 
 file(GLOB TPT_ELEMENT_SOURCES CONFIGURE_DEPENDS src/elements/*.c)
@@ -31,21 +46,24 @@ set(TPT_CORE_SOURCES
     src/powder.c
     src/save.c
     src/platform/macos9/mac9_sdl.c
-    src/platform/macos9/http_stub.c
+    src/platform/macos9/http_mac.c
     ${TPT_ELEMENT_SOURCES}
 )
 
 add_library(tpt_core STATIC ${TPT_CORE_SOURCES})
 target_include_directories(tpt_core PUBLIC
     ${CMAKE_SOURCE_DIR}/includes
+    ${CMAKE_SOURCE_DIR}/src
     ${CMAKE_SOURCE_DIR}/src/platform/macos9
 )
 target_compile_definitions(tpt_core PUBLIC NO_PTHREAD=1 USE_STDINT=1)
 target_compile_options(tpt_core PRIVATE -O2 -w -fcommon -Wno-implicit-function-declaration -Wno-int-conversion -Wno-incompatible-pointer-types)
-target_link_libraries(tpt_core PUBLIC tpt_bzip2 m)
+target_link_libraries(tpt_core PUBLIC aura_engine tpt_bzip2 m)
 
 if(PWR9_MACOS9)
-    set(PWR9_VERSION "0.1.0" CACHE STRING "Build version")
+    file(STRINGS ${CMAKE_SOURCE_DIR}/src/platform/macos9/version.h pwr9_ver_line REGEX "^#define PWR9_VERSION ")
+    string(REGEX REPLACE "^#define PWR9_VERSION \"([^\"]*)\".*$" "\\1" PWR9_VERSION_HDR "${pwr9_ver_line}")
+    set(PWR9_VERSION "${PWR9_VERSION_HDR}" CACHE STRING "Build version")
     if(NOT PWR9_VERSION MATCHES "^([0-9]+)\\.([0-9]+)\\.([0-9]+)$")
         message(FATAL_ERROR "PWR9_VERSION \"${PWR9_VERSION}\" is not MAJOR.MINOR.FIX")
     endif()
@@ -67,19 +85,33 @@ if(PWR9_MACOS9)
     else()
         set(PWR9_VERS_STAGE release)
     endif()
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/src/platform/macos9/version.h)
     configure_file(src/platform/macos9/thepower9_vers.r.in ${CMAKE_CURRENT_BINARY_DIR}/thepower9_vers.r @ONLY)
 
-    target_compile_definitions(tpt_core PUBLIC MACOS9=1)
+    target_compile_definitions(tpt_core PUBLIC MACOS9=1 AU_HEAP_ZONE=1)
+    set_source_files_properties(${CMAKE_SOURCE_DIR}/src/platform/macos9/mac9_sdl.c PROPERTIES
+        OBJECT_DEPENDS ${CMAKE_SOURCE_DIR}/assets/aura-roots.bin)
+
+    add_library(pwr9_fastmem OBJECT src/platform/macos9/fastmem.c)
+    target_compile_options(pwr9_fastmem PRIVATE -O2 -fno-builtin -fno-tree-loop-distribute-patterns)
 
     add_application(ThePower9
         src/main.c
+        src/platform/macos9/updater_parse.c
+        src/platform/macos9/updater_mac.c
+        src/platform/macos9/net_ot.c
+        src/platform/macos9/entropy.c
+        src/platform/macos9/clock_mac.c
         src/platform/macos9/thepower9.r
         ${CMAKE_CURRENT_BINARY_DIR}/thepower9_vers.r
         CREATOR PWR9)
-    target_compile_definitions(ThePower9 PRIVATE MACOS9=1 NO_PTHREAD=1)
+    target_sources(ThePower9 PRIVATE $<TARGET_OBJECTS:pwr9_fastmem>)
+    target_compile_definitions(ThePower9 PRIVATE MACOS9=1 NO_PTHREAD=1 AU_HEAP_ZONE=1)
     target_compile_options(ThePower9 PRIVATE -O2 -w -fcommon -Wno-implicit-function-declaration -Wno-int-conversion -Wno-incompatible-pointer-types)
-    target_link_libraries(ThePower9 tpt_core)
+    target_link_libraries(ThePower9 tpt_core aura_engine AppearanceLib OpenTransportLib OpenTptInternetLib m)
 else()
-    add_executable(test_power9 tests/test_power9.c)
-    target_link_libraries(test_power9 tpt_core)
+    add_executable(test_power9
+        tests/test_power9.c
+        src/platform/macos9/updater_parse.c)
+    target_link_libraries(test_power9 tpt_core aura_engine)
 endif()

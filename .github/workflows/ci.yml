@@ -82,6 +82,7 @@ jobs:
         id: meta
         run: |
           ver="0.1.${GITHUB_RUN_NUMBER}"
+          sed -i "s/^#define PWR9_VERSION \"[^\"]*\"/#define PWR9_VERSION \"${ver}\"/" src/platform/macos9/version.h
           echo "version=$ver" >> "$GITHUB_OUTPUT"
           echo "Building The Power 9 $ver"
       - name: Build The Power 9 for Mac OS 9
