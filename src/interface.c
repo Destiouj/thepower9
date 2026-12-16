@@ -6180,6 +6180,11 @@ struct savelist_e {
 typedef struct savelist_e savelist_e;
 savelist_e *get_local_saves(char *folder, char *search, int *results_ret)
 {
+#ifdef MACOS9
+	(void)folder; (void)search;
+	*results_ret = 0;
+	return NULL;
+#else
 	int index = 0, results = 0;
 	savelist_e *new_savelist = NULL;
 	savelist_e *current_item = NULL, *new_item = NULL;
@@ -6199,11 +6204,6 @@ savelist_e *get_local_saves(char *folder, char *search, int *results_ret)
 	do
 	{
 		fname = current_file.name;
-#else
-#ifdef MACOS9
-	*results_ret = 0;
-	return NULL;
-}
 #else
 	struct dirent *derp;
 	DIR *directory = opendir(folder);
@@ -6248,8 +6248,8 @@ savelist_e *get_local_saves(char *folder, char *search, int *results_ret)
 #endif
 	*results_ret = results;
 	return new_savelist;
-}
 #endif
+}
 
 void free_saveslist(savelist_e *saves)
 {
