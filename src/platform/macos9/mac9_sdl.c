@@ -48,15 +48,17 @@ static void to_pstr(const char *s, Str255 out)
         memcpy(out + 1, s, n);
 }
 
-static int keymap_down(const KeyMap km, int keycode)
+typedef unsigned char MacKeyMap[16];
+extern pascal void GetKeys(MacKeyMap theKeys);
+
+static int keymap_down(const MacKeyMap km, int keycode)
 {
-    const unsigned char *bytes = (const unsigned char *)km;
-    return (bytes[keycode >> 3] & (1u << (keycode & 7))) != 0;
+    return (km[keycode >> 3] & (1u << (keycode & 7))) != 0;
 }
 
 static SDLMod read_mac_mods(void)
 {
-    KeyMap km;
+    MacKeyMap km;
     GetKeys(km);
     unsigned m = 0;
     if (keymap_down(km, 56) || keymap_down(km, 60))
@@ -445,7 +447,7 @@ Uint8 SDL_GetMouseState(int *x, int *y)
     if (y) *y = g_mouse_y;
 
     if (g_win && FrontWindow() == g_win && Button()) {
-        KeyMap km;
+        MacKeyMap km;
         GetKeys(km);
         if (keymap_down(km, 55)) /* Command key -> Right-click */
             return (Uint8)SDL_BUTTON(SDL_BUTTON_RIGHT);
