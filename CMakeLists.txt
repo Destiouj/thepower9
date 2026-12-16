@@ -41,7 +41,7 @@ target_include_directories(tpt_core PUBLIC
     ${CMAKE_SOURCE_DIR}/src/platform/macos9
 )
 target_compile_definitions(tpt_core PUBLIC NO_PTHREAD=1)
-target_compile_options(tpt_core PRIVATE -O2 -w)
+target_compile_options(tpt_core PRIVATE -O2 -w -fcommon -Wno-implicit-function-declaration -Wno-int-conversion -Wno-incompatible-pointer-types)
 target_link_libraries(tpt_core PUBLIC tpt_bzip2 m)
 
 if(PWR9_MACOS9)
@@ -77,7 +77,7 @@ if(PWR9_MACOS9)
         ${CMAKE_CURRENT_BINARY_DIR}/thepower9_vers.r
         CREATOR PWR9)
     target_compile_definitions(ThePower9 PRIVATE MACOS9=1 NO_PTHREAD=1)
-    target_compile_options(ThePower9 PRIVATE -O2 -w)
+    target_compile_options(ThePower9 PRIVATE -O2 -w -fcommon -Wno-implicit-function-declaration -Wno-int-conversion -Wno-incompatible-pointer-types)
     target_link_libraries(ThePower9 tpt_core)
 else()
     add_executable(test_power9 tests/test_power9.c)

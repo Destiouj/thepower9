@@ -16,6 +16,7 @@
  */
 
 #include <math.h>
+#include <string.h>
 #include <air.h>
 #include <powder.h>
 #include <defines.h>
