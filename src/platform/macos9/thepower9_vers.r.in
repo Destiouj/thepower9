@@ -1,0 +1,13 @@
+#include "Types.r"
+
+resource 'vers' (1) {
+	0x@PWR9_VERS_MAJOR@, 0x@PWR9_VERS_MINOR@, @PWR9_VERS_STAGE@, 0, verUS,
+	"@PWR9_VERSION@",
+	"The Power 9 @PWR9_VERSION@ (Powder Toy v83.0 for Mac OS 9)"
+};
+
+resource 'vers' (2) {
+	0x@PWR9_VERS_MAJOR@, 0x@PWR9_VERS_MINOR@, @PWR9_VERS_STAGE@, 0, verUS,
+	"@PWR9_VERSION@",
+	"The Power 9 @PWR9_VERSION@"
+};
